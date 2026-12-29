@@ -16,13 +16,18 @@ export function Header({ activePage, onNavigate, onPrimaryAction }: HeaderProps)
   return (
     <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-sm dark:border-slate-800 dark:bg-[#0B1120]/95">
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-4 px-4 sm:gap-8 sm:px-6">
-        {/* Zone 1: Single text wordmark */}
+        {/* Zone 1: Brand mark + wordmark */}
         <button
           type="button"
           onClick={() => onNavigate("verify")}
-          className="shrink-0 whitespace-nowrap font-display text-lg font-bold tracking-tight text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-slate-50"
+          className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap font-display text-lg font-bold tracking-tight text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-slate-50"
         >
-          CodeStamp
+          <img
+            src="/assets/aistudio/codestamp-icon-512_49aaa034.png"
+            alt=""
+            className="h-7 w-7 rounded-md"
+          />
+          <span>CodeStamp</span>
         </button>
 
         {/* Zone 2: Clean single-line text navigation links */}
