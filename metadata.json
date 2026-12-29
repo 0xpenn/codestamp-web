@@ -1,0 +1,6 @@
+{
+  "name": "CodeStamp",
+  "description": "Audit attestation registry frontend on Stellar (Soroban) Testnet for verifying live contract Wasm hashes against SHA-256 audit reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
