@@ -6,12 +6,15 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  History,
   Link2,
   Search,
   Settings2,
   ShieldAlert,
 } from "lucide-react";
+import { classifyTarget, normaliseTarget } from "../codestamp-core.js";
 import {
+  PUPPYRAFFLE_SOURCE_URL,
   STELLAR_CONFIG,
   stellarLabContractUrl,
 } from "../config";
@@ -45,6 +48,9 @@ const UNKNOWN_SAMPLE_ID =
 export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
   const [targetInput, setTargetInput] = useState("");
   const [activeTarget, setActiveTarget] = useState("");
+  const [activeTargetKind, setActiveTargetKind] = useState<
+    "contract" | "offchain" | "invalid"
+  >("invalid");
   const [page, setPage] = useState(0);
   const [totalForTarget, setTotalForTarget] = useState(0);
   const [registryTotal, setRegistryTotal] = useState<number | null>(null);
@@ -62,6 +68,10 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
   const [showConfig, setShowConfig] = useState(false);
   const [registryDraft, setRegistryDraft] = useState(registryId);
   const [registryError, setRegistryError] = useState<string | null>(null);
+
+  const isLegacyRegistry = registryId === STELLAR_CONFIG.legacyRegistryId;
+  const isCustomRegistry =
+    registryId !== STELLAR_CONFIG.defaultRegistryId && !isLegacyRegistry;
 
   const syncUrl = useCallback((target: string, pageNum: number, regId: string) => {
     const url = new URL(window.location.href);
@@ -86,22 +96,25 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
 
   const runVerify = useCallback(
     async (rawTarget: string, nextPage = 0, regId = registryId) => {
-      const normalized = normalizeContractId(rawTarget);
-      if (!normalized) {
+      const normalized = normaliseTarget(rawTarget);
+      const kind = classifyTarget(normalized);
+      if (kind === "invalid") {
         setError({
           code: null,
-          name: "InvalidInput",
-          message: "Enter a Stellar contract ID starting with C (56 characters).",
-          raw: "",
+          name: "InvalidTarget",
+          message:
+            "Enter a Stellar contract ID (C..., 56 base32 chars) or an off-chain label like src:project@tag (lowercase, 1–128 bytes).",
+          raw: normalized,
         });
         return;
       }
-      if (!isValidContractId(normalized)) {
+
+      if (regId === STELLAR_CONFIG.legacyRegistryId && kind === "offchain") {
         setError({
           code: null,
-          name: "InvalidContractId",
+          name: "LegacyRegistryLimit",
           message:
-            "That does not look like a valid Soroban contract ID. Expected 56 base32 characters starting with C.",
+            "Legacy registry v1 only supports C... Soroban contract IDs. Switch to registry v2 to inspect off-chain labels.",
           raw: normalized,
         });
         return;
@@ -110,6 +123,7 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
       setLoading(true);
       setError(null);
       setActiveTarget(normalized);
+      setActiveTargetKind(kind);
       setPage(nextPage);
       setTargetInput(normalized);
       syncUrl(normalized, nextPage, regId);
@@ -117,7 +131,13 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
       try {
         const [count, live] = await Promise.all([
           fetchTargetCount(regId, normalized),
-          fetchLiveWasmHash(normalized),
+          kind === "contract"
+            ? fetchLiveWasmHash(normalized)
+            : Promise.resolve<LiveWasmCheck>({
+                liveWasmHash: null,
+                liveUntilLedgerSeq: null,
+                error: null,
+              }),
         ]);
 
         setTotalForTarget(count);
@@ -169,7 +189,7 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
     };
   }, [registryId]);
 
-  // Read initial ?target= & ?page= from URL, or default gently to empty ready-to-verify state
+  // Read initial ?target= & ?page= from URL on mount
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const initialTarget = params.get("target");
@@ -178,7 +198,6 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
     if (initialTarget) {
       void runVerify(initialTarget, zeroPage, registryId);
     }
-    // Run only once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -195,6 +214,17 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
       void runVerify(activeTarget, 0, clean);
     } else {
       syncUrl("", 0, clean);
+    }
+  };
+
+  const handleResetToV2 = () => {
+    onRegistryChange(STELLAR_CONFIG.defaultRegistryId);
+    setRegistryDraft(STELLAR_CONFIG.defaultRegistryId);
+    setRegistryError(null);
+    if (activeTarget) {
+      void runVerify(activeTarget, 0, STELLAR_CONFIG.defaultRegistryId);
+    } else {
+      syncUrl("", 0, STELLAR_CONFIG.defaultRegistryId);
     }
   };
 
@@ -225,11 +255,12 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
             className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl dark:text-white"
             style={{ textWrap: "balance" }}
           >
-            Verify whether deployed Soroban code matches its audit
+            Verify whether audited code matches its on-chain record
           </h1>
           <p className="mt-3 text-base leading-relaxed text-slate-600 dark:text-slate-400">
-            Read attestations directly from Stellar Testnet and compare the live
-            contract Wasm hash against the SHA-256 audit report. No wallet required.
+            Read attestations directly from Stellar Testnet. Check live Soroban Wasm
+            hashes via RPC, or verify frozen report SHA-256 digests for both on-chain
+            contracts and off-chain source reviews. No wallet required.
           </p>
         </div>
 
@@ -250,8 +281,8 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
               type="text"
               value={targetInput}
               onChange={(e) => setTargetInput(e.target.value)}
-              placeholder="Paste a Stellar contract ID (C...)"
-              aria-label="Target contract ID"
+              placeholder="Contract ID (C...) or off-chain label (src:project@tag)"
+              aria-label="Target contract ID or off-chain label"
               spellCheck={false}
               className="h-11 w-full rounded-lg border border-slate-300 bg-white pr-4 pl-10 font-mono text-sm text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:placeholder:text-slate-500 dark:focus:border-blue-400"
             />
@@ -261,7 +292,7 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
             disabled={loading}
             className="inline-flex h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-lg bg-blue-700 px-6 text-sm font-semibold text-white transition-colors hover:bg-blue-800 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:bg-blue-600 dark:hover:bg-blue-500"
           >
-            {loading ? "Checking…" : "Verify contract"}
+            {loading ? "Checking…" : "Verify target"}
           </button>
         </form>
 
@@ -275,6 +306,24 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
               className="whitespace-nowrap rounded-md border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               demo-vault ({shortenMiddle(STELLAR_CONFIG.demoVaultId, 4, 4)})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (isLegacyRegistry) {
+                  onRegistryChange(STELLAR_CONFIG.defaultRegistryId);
+                  void runVerify(
+                    STELLAR_CONFIG.puppyRaffleTarget,
+                    0,
+                    STELLAR_CONFIG.defaultRegistryId
+                  );
+                } else {
+                  void runVerify(STELLAR_CONFIG.puppyRaffleTarget, 0);
+                }
+              }}
+              className="whitespace-nowrap rounded-md border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              PuppyRaffle (off-chain)
             </button>
             <button
               type="button"
@@ -320,7 +369,7 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
                   </p>
                 )}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
                   onClick={handleApplyRegistry}
@@ -331,12 +380,29 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
                 <button
                   type="button"
                   onClick={() => {
+                    onRegistryChange(STELLAR_CONFIG.legacyRegistryId);
+                    setRegistryDraft(STELLAR_CONFIG.legacyRegistryId);
+                    setRegistryError(null);
+                    setShowConfig(false);
+                    void runVerify(
+                      STELLAR_CONFIG.demoVaultId,
+                      0,
+                      STELLAR_CONFIG.legacyRegistryId
+                    );
+                  }}
+                  className="h-10 whitespace-nowrap rounded-lg border border-slate-300 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  View legacy v1
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
                     setRegistryDraft(STELLAR_CONFIG.defaultRegistryId);
                     setRegistryError(null);
                   }}
                   className="h-10 whitespace-nowrap rounded-lg border border-slate-300 px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                 >
-                  Reset
+                  Reset to v2
                 </button>
               </div>
             </div>
@@ -351,8 +417,34 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
         )}
       </section>
 
-      {/* Anti-spoofing banner when a custom ?registry= contract ID is active */}
-      {registryId !== STELLAR_CONFIG.defaultRegistryId && (
+      {/* Legacy v1 registry notice */}
+      {isLegacyRegistry && (
+        <div
+          role="status"
+          className="flex flex-col gap-3 rounded-lg border border-slate-300 bg-slate-100 px-4 py-3 text-xs leading-relaxed text-slate-800 sm:flex-row sm:items-center sm:justify-between dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+        >
+          <div className="flex items-start gap-2.5">
+            <History className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <p>
+              <strong className="font-semibold">Legacy v1 registry active:</strong>{" "}
+              Viewing historical <span className="font-mono">target: Address</span>{" "}
+              records (<span className="break-all font-mono">{registryId}</span>),
+              preserved for the revoked ID <span className="font-mono">#0</span> typo
+              incident.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={handleResetToV2}
+            className="h-8 shrink-0 whitespace-nowrap rounded-md border border-slate-400 bg-white px-3 text-xs font-semibold text-slate-900 transition-colors hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+          >
+            Back to v2 registry
+          </button>
+        </div>
+      )}
+
+      {/* Anti-spoofing banner when an unknown custom ?registry= contract ID is active */}
+      {isCustomRegistry && (
         <div
           role="alert"
           className="flex flex-col gap-3 rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-950 sm:flex-row sm:items-center sm:justify-between dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
@@ -363,29 +455,16 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
               <strong className="font-semibold">Custom registry active:</strong>{" "}
               You are querying{" "}
               <span className="break-all font-mono">{registryId}</span> instead of
-              the default CodeStamp registry. A malicious link could point to a fake
+              the default CodeStamp v2 registry. A malicious link could point to a fake
               registry that returns spoofed attestations.
             </p>
           </div>
           <button
             type="button"
-            onClick={() => {
-              onRegistryChange(STELLAR_CONFIG.defaultRegistryId);
-              setRegistryDraft(STELLAR_CONFIG.defaultRegistryId);
-              setRegistryError(null);
-              if (activeTarget) {
-                void runVerify(
-                  activeTarget,
-                  0,
-                  STELLAR_CONFIG.defaultRegistryId
-                );
-              } else {
-                syncUrl("", 0, STELLAR_CONFIG.defaultRegistryId);
-              }
-            }}
+            onClick={handleResetToV2}
             className="h-8 shrink-0 whitespace-nowrap rounded-md border border-amber-400 bg-white px-3 text-xs font-semibold text-amber-950 transition-colors hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-100 dark:hover:bg-amber-900/70"
           >
-            Use default registry
+            Use v2 registry
           </button>
         </div>
       )}
@@ -439,20 +518,28 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
       {!loading && !error && !activeTarget && (
         <div className="rounded-xl border border-slate-200 bg-white px-6 py-12 text-center dark:border-slate-800 dark:bg-slate-900">
           <p className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-            Ready to inspect a contract
+            Ready to inspect an attestation
           </p>
-          <p className="mx-auto mt-1.5 max-w-md text-sm text-slate-600 dark:text-slate-400">
-            Paste any Stellar Testnet contract ID above, or load the real deployed{" "}
-            <span className="font-mono text-xs">demo-vault</span> attestation to see a
-            live verification check.
+          <p className="mx-auto mt-1.5 max-w-lg text-sm text-slate-600 dark:text-slate-400">
+            Paste a Stellar Testnet contract ID or off-chain label above, or load one
+            of the two live records on registry v2.
           </p>
-          <button
-            type="button"
-            onClick={() => void runVerify(STELLAR_CONFIG.demoVaultId, 0)}
-            className="mt-5 inline-flex h-10 items-center justify-center rounded-lg bg-slate-900 px-5 text-sm font-medium text-white transition-colors hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
-          >
-            Load demo-vault attestation
-          </button>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => void runVerify(STELLAR_CONFIG.demoVaultId, 0)}
+              className="inline-flex h-10 items-center justify-center rounded-lg bg-slate-900 px-5 text-sm font-medium text-white transition-colors hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white"
+            >
+              Load demo-vault (on-chain)
+            </button>
+            <button
+              type="button"
+              onClick={() => void runVerify(STELLAR_CONFIG.puppyRaffleTarget, 0)}
+              className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-5 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            >
+              Load PuppyRaffle (off-chain)
+            </button>
+          </div>
         </div>
       )}
 
@@ -470,24 +557,42 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
                 <span aria-hidden="true" className="text-slate-400">
                   ·
                 </span>
-                <a
-                  href={stellarLabContractUrl(activeTarget)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 font-mono text-xs text-blue-700 hover:underline dark:text-blue-400"
-                >
-                  {shortenMiddle(activeTarget, 6, 6)}
-                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                </a>
+                {activeTargetKind === "contract" ? (
+                  <a
+                    href={stellarLabContractUrl(activeTarget)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-mono text-xs text-blue-700 hover:underline dark:text-blue-400"
+                  >
+                    {shortenMiddle(activeTarget, 6, 6)}
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                ) : activeTarget === STELLAR_CONFIG.puppyRaffleTarget ? (
+                  <a
+                    href={PUPPYRAFFLE_SOURCE_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 break-all font-mono text-xs text-blue-700 hover:underline dark:text-blue-400"
+                  >
+                    {activeTarget}
+                    <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  </a>
+                ) : (
+                  <span className="break-all font-mono text-xs text-slate-700 dark:text-slate-300">
+                    {activeTarget}
+                  </span>
+                )}
               </div>
               <p className="mt-1 break-all font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                {liveCheck.liveWasmHash
-                  ? `Live Wasm hash: ${liveCheck.liveWasmHash}`
-                  : liveCheck.error || "Live Wasm hash unavailable"}
+                {activeTargetKind === "offchain"
+                  ? "Off-chain source subject — live on-chain Wasm check does not apply"
+                  : liveCheck.liveWasmHash
+                    ? `Live Wasm hash: ${liveCheck.liveWasmHash}`
+                    : liveCheck.error || "Live Wasm hash unavailable"}
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
               {totalForTarget > 0 && (
                 <div className="flex flex-col items-start gap-1 sm:items-end">
                   <input
@@ -537,7 +642,7 @@ export function VerifyView({ registryId, onRegistryChange }: VerifyViewProps) {
           {totalForTarget === 0 && (
             <div className="rounded-xl border border-slate-200 bg-white px-6 py-10 text-center dark:border-slate-800 dark:bg-slate-900">
               <p className="text-sm text-slate-600 dark:text-slate-400">
-                No attestations are recorded for this contract on registry{" "}
+                No attestations are recorded for this target on registry{" "}
                 <span className="font-mono text-xs">
                   {shortenMiddle(registryId, 6, 6)}
                 </span>

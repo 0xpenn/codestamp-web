@@ -15,13 +15,11 @@ import {
   Upload,
   Wallet,
 } from "lucide-react";
+import { classifyTarget, isHex64, normaliseTarget } from "../codestamp-core.js";
 import { STELLAR_CONFIG, stellarExpertTxUrl } from "../config";
 import {
   formatBytes,
   hashReportFile,
-  isValidContractId,
-  isValidHexHash,
-  normalizeContractId,
   normalizeHexHash,
   shortenMiddle,
   type HashedFileResult,
@@ -130,21 +128,26 @@ export function AttestView({ registryId, onInspectTarget }: AttestViewProps) {
     }
   };
 
+  const normalizedTarget = normaliseTarget(target);
+  const targetKind = classifyTarget(normalizedTarget);
+  const isOffchainTarget = targetKind === "offchain";
+  const isLegacyRegistry = registryId === STELLAR_CONFIG.legacyRegistryId;
+
   const handleFetchWasm = async () => {
     setError(null);
-    const cleanTarget = normalizeContractId(target);
-    if (!isValidContractId(cleanTarget)) {
+    if (targetKind !== "contract") {
       setError({
         code: null,
         name: "InvalidTarget",
-        message: "Enter a valid 56-character C... contract ID before fetching its Wasm hash.",
-        raw: cleanTarget,
+        message:
+          "Enter a valid 56-character C... contract ID to fetch its live Wasm hash. Off-chain targets must supply a build hash manually.",
+        raw: normalizedTarget,
       });
       return;
     }
-    setTarget(cleanTarget);
+    setTarget(normalizedTarget);
     setFetchingWasm(true);
-    const res = await fetchLiveWasmHash(cleanTarget);
+    const res = await fetchLiveWasmHash(normalizedTarget);
     setFetchingWasm(false);
     if (res.liveWasmHash) {
       setWasmHash(res.liveWasmHash);
@@ -191,16 +194,20 @@ export function AttestView({ registryId, onInspectTarget }: AttestViewProps) {
     ) {
       return `Switch Freighter to Stellar Testnet (${STELLAR_CONFIG.networkPassphrase}). Currently on ${walletNetwork || "another network"}.`;
     }
-    const cleanTarget = normalizeContractId(target);
-    if (!isValidContractId(cleanTarget)) {
-      return "Target must be a valid 56-character Stellar contract ID starting with C.";
+    if (targetKind === "invalid") {
+      return "Target must be a 56-character Stellar contract ID (C...) or an off-chain label like src:project@tag (lowercase, 1–128 bytes).";
+    }
+    if (isLegacyRegistry && targetKind === "offchain") {
+      return "Legacy registry v1 only accepts C... contract IDs. Switch to registry v2 to attest off-chain labels.";
     }
     const cleanWasm = normalizeHexHash(wasmHash);
-    if (!isValidHexHash(cleanWasm) || /^0+$/.test(cleanWasm)) {
-      return "Wasm hash must be 64 non-zero hex characters (32 bytes).";
+    if (!isHex64(cleanWasm) || /^0+$/.test(cleanWasm)) {
+      return isOffchainTarget
+        ? "Build hash must be 64 non-zero hex characters (32 bytes)."
+        : "Wasm hash must be 64 non-zero hex characters (32 bytes).";
     }
     const cleanReport = normalizeHexHash(reportHash);
-    if (!isValidHexHash(cleanReport) || /^0+$/.test(cleanReport)) {
+    if (!isHex64(cleanReport) || /^0+$/.test(cleanReport)) {
       return "Report SHA-256 hash must be 64 non-zero hex characters (32 bytes).";
     }
     for (const [label, val] of Object.entries(parsedCounts)) {
@@ -230,7 +237,7 @@ export function AttestView({ registryId, onInspectTarget }: AttestViewProps) {
     setError(null);
 
     try {
-      const cleanTarget = normalizeContractId(target);
+      const cleanTarget = normaliseTarget(target);
       const result = await buildAndSubmitAttestation({
         registryId,
         auditor: walletAddress,
@@ -391,7 +398,7 @@ export function AttestView({ registryId, onInspectTarget }: AttestViewProps) {
                   onClick={() => onInspectTarget(submitted.target)}
                   className="rounded-lg bg-emerald-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-900 dark:bg-emerald-600 dark:hover:bg-emerald-500"
                 >
-                  Verify this contract now
+                  Verify this target now
                 </button>
               </div>
             </div>
@@ -440,7 +447,7 @@ export function AttestView({ registryId, onInspectTarget }: AttestViewProps) {
               htmlFor="attest-target"
               className="block text-sm font-medium text-slate-800 dark:text-slate-200"
             >
-              Target contract ID
+              Target contract ID or off-chain label
             </label>
             <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
               <input
@@ -448,15 +455,20 @@ export function AttestView({ registryId, onInspectTarget }: AttestViewProps) {
                 type="text"
                 value={target}
                 onChange={(e) => setTarget(e.target.value)}
-                placeholder="C..."
+                placeholder="C... or src:project@tag"
                 spellCheck={false}
                 className="h-10 flex-1 rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
               <button
                 type="button"
                 onClick={() => void handleFetchWasm()}
-                disabled={fetchingWasm}
-                className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                disabled={fetchingWasm || isOffchainTarget}
+                title={
+                  isOffchainTarget
+                    ? "Off-chain targets have no live Soroban Wasm hash to fetch"
+                    : "Fetch live Wasm hash from Stellar Testnet RPC"
+                }
+                className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
                 <RefreshCw
                   className={`h-3.5 w-3.5 ${fetchingWasm ? "animate-spin" : ""}`}
@@ -465,6 +477,10 @@ export function AttestView({ registryId, onInspectTarget }: AttestViewProps) {
                 {fetchingWasm ? "Fetching…" : "Fetch live Wasm hash"}
               </button>
             </div>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Accepts a 56-character Soroban contract ID (<span className="font-mono">C...</span>) or
+              an off-chain label (<span className="font-mono">src:project@tag</span>, lowercase, 1–128 bytes).
+            </p>
           </div>
 
           <div>
@@ -472,20 +488,33 @@ export function AttestView({ registryId, onInspectTarget }: AttestViewProps) {
               htmlFor="attest-wasm"
               className="block text-sm font-medium text-slate-800 dark:text-slate-200"
             >
-              Target Wasm hash (64 hex chars)
+              {isOffchainTarget
+                ? "Build hash (64 hex chars)"
+                : "Target Wasm hash (64 hex chars)"}
             </label>
             <input
               id="attest-wasm"
               type="text"
               value={wasmHash}
               onChange={(e) => setWasmHash(e.target.value)}
-              placeholder="Paste or fetch the 32-byte Wasm hash"
+              placeholder={
+                isOffchainTarget
+                  ? "Paste the 32-byte SHA-256 build/source hash"
+                  : "Paste or fetch the 32-byte Wasm hash"
+              }
               spellCheck={false}
               className="mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 font-mono text-xs text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:border-blue-600 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Soroban cannot verify this on-chain during <span className="font-mono">attest</span>—double-check against{" "}
-              <span className="font-mono">stellar contract info hash</span>.
+              {isOffchainTarget ? (
+                "Off-chain build hashes are declared by the auditor and cannot be checked on-chain."
+              ) : (
+                <>
+                  Soroban cannot verify this on-chain during{" "}
+                  <span className="font-mono">attest</span>—double-check against{" "}
+                  <span className="font-mono">stellar contract info hash</span>.
+                </>
+              )}
             </p>
           </div>
 
@@ -619,13 +648,17 @@ export function AttestView({ registryId, onInspectTarget }: AttestViewProps) {
               </dd>
             </div>
             <div className="py-2.5">
-              <dt className="text-slate-500 dark:text-slate-400">Target contract</dt>
+              <dt className="text-slate-500 dark:text-slate-400">
+                {isOffchainTarget ? "Off-chain target label" : "Target contract"}
+              </dt>
               <dd className="mt-0.5 break-all font-mono text-slate-900 dark:text-slate-100">
-                {normalizeContractId(target)}
+                {normalizedTarget}
               </dd>
             </div>
             <div className="py-2.5">
-              <dt className="text-slate-500 dark:text-slate-400">Wasm hash</dt>
+              <dt className="text-slate-500 dark:text-slate-400">
+                {isOffchainTarget ? "Build hash" : "Wasm hash"}
+              </dt>
               <dd className="mt-0.5 break-all font-mono text-slate-900 dark:text-slate-100">
                 {normalizeHexHash(wasmHash)}
               </dd>
@@ -662,9 +695,9 @@ export function AttestView({ registryId, onInspectTarget }: AttestViewProps) {
               className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-600"
             />
             <span>
-              I verified the target ID, Wasm hash, report hash, and severity counts. I
-              understand typos in severity counts cannot be overwritten later by this
-              wallet.
+              I verified the target, {isOffchainTarget ? "build hash" : "Wasm hash"}, report
+              hash, and severity counts. I understand typos in severity counts cannot be
+              overwritten later by this wallet.
             </span>
           </label>
 

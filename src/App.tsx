@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Moon, Sun } from "lucide-react";
+import { normaliseTarget } from "./codestamp-core.js";
 import { STELLAR_CONFIG } from "./config";
 import { isValidContractId, normalizeContractId } from "./lib/crypto";
 import { Header, type ActivePage } from "./components/Header";
@@ -26,23 +27,31 @@ export default function App() {
   const [activePage, setActivePage] = useState<ActivePage>("verify");
   const [registryId, setRegistryId] = useState<string>(getInitialRegistryId);
   const [dark, setDark] = useState<boolean>(getInitialDark);
+  const [verifyKey, setVerifyKey] = useState(0);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
     localStorage.setItem("codestamp-theme", dark ? "dark" : "light");
   }, [dark]);
 
-  const handleInspectTarget = (targetId: string) => {
+  const handleInspectTarget = (targetId: string, nextRegistryId?: string) => {
+    const cleanTarget = normaliseTarget(targetId);
+    const targetReg = nextRegistryId ?? registryId;
     const url = new URL(window.location.href);
-    url.searchParams.set("target", normalizeContractId(targetId));
+    url.searchParams.set("target", cleanTarget);
     url.searchParams.delete("page");
+    if (targetReg !== STELLAR_CONFIG.defaultRegistryId) {
+      url.searchParams.set("registry", targetReg);
+    } else {
+      url.searchParams.delete("registry");
+    }
     window.history.replaceState({}, "", url.toString());
+    if (nextRegistryId) {
+      setRegistryId(nextRegistryId);
+    }
     setActivePage("verify");
-    // Reload VerifyView with the URL param by forcing a fresh remount via key
     setVerifyKey((k) => k + 1);
   };
-
-  const [verifyKey, setVerifyKey] = useState(0);
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900 transition-colors dark:bg-[#0B1120] dark:text-slate-100">
@@ -65,18 +74,42 @@ export default function App() {
         {activePage === "attest" && (
           <AttestView
             registryId={registryId}
-            onInspectTarget={handleInspectTarget}
+            onInspectTarget={(t) => handleInspectTarget(t)}
           />
         )}
-        {activePage === "limitations" && <LimitationsView />}
+        {activePage === "limitations" && (
+          <LimitationsView
+            onInspectLegacy={() =>
+              handleInspectTarget(
+                STELLAR_CONFIG.demoVaultId,
+                STELLAR_CONFIG.legacyRegistryId
+              )
+            }
+          />
+        )}
       </main>
 
       <footer className="mt-12 border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-[#0B1120]">
         <div className="mx-auto flex max-w-6xl flex-col gap-3 px-4 py-5 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6 dark:text-slate-400">
-          <p>
-            CodeStamp · {STELLAR_CONFIG.networkName} · Read-only verification requires no
-            wallet
-          </p>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p>
+              CodeStamp v2 · {STELLAR_CONFIG.networkName} · Read-only verification
+              requires no wallet
+            </p>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() =>
+                handleInspectTarget(
+                  STELLAR_CONFIG.demoVaultId,
+                  STELLAR_CONFIG.legacyRegistryId
+                )
+              }
+              className="underline decoration-slate-300 underline-offset-2 hover:text-slate-800 dark:decoration-slate-600 dark:hover:text-slate-200"
+            >
+              Legacy v1 (revoked #0)
+            </button>
+          </div>
           <button
             type="button"
             onClick={() => setDark((d) => !d)}

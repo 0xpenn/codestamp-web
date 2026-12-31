@@ -23,7 +23,7 @@ export function Header({ activePage, onNavigate, onPrimaryAction }: HeaderProps)
           className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap font-display text-lg font-bold tracking-tight text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-slate-50"
         >
           <img
-            src="/assets/aistudio/codestamp-icon-512_49aaa034.png"
+            src="/codestamp-icon-512.png"
             alt=""
             className="h-7 w-7 rounded-md"
           />

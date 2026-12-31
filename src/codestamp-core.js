@@ -7,8 +7,8 @@
 export const CONFIG = {
   networkPassphrase: "Test SDF Network ; September 2015",
   rpcUrl: "https://soroban-testnet.stellar.org",
-  registryId: "FILL_REGISTRY_V2_ID",          // registry v2 (string targets)
-  legacyRegistryId: "FILL_REGISTRY_V1_ID",    // v1, footer link only (ID 0 incident)
+  registryId: "CAIG3JJPPQDUCKH2RREKQLXLIPWNZBKXEJ6ORLLTJEUTJTLI6FDMDIAS",          // registry v2 (string targets)
+  legacyRegistryId: "CCSR5HOYALAJAOXB5GKHHV3KNIJTKHFZRPOVLZ4IL43QYPSIEDBZUEJV",    // v1, footer link only (ID 0 incident)
   demoVaultId: "CDBYBYF2IKAT2ZOPUZHRSTQTWK2UQONT2AH3CIWQZBTZVSHO3LE4PJTL",
   auditor: "GAZ4V2PAL3PDB4CPUKFOJEHKA4UAE6YFSQV2THPVR43TIGCSCH7BDRTG",
   puppyRaffleTarget: "src:puppyraffle@audit-puppyraffle-v1",
@@ -24,13 +24,13 @@ export const REPORTS = [
     kind: "illustration",
     label: "ILLUSTRATION: purpose-built demo contract",
     path: "/reports/demo-vault-report.md",
-    hash: "FILL_DEMO_VAULT_REPORT_HASH",
+    hash: "28fcc546c78665415c05523fd9efcc5167e347082406b8c0a9558fadf5c1da07",
   },
   {
     kind: "real-review",
     label: "REAL REVIEW: third-party training repo, hand-audited",
     path: "/reports/puppyraffle-report.md",
-    hash: "FILL_PUPPYRAFFLE_REPORT_HASH",
+    hash: "5ae9cf4e71869ca471e36d058e4cef8da20fa26b152b3eeff4e6d7d5459c9c86",
   },
 ];
 

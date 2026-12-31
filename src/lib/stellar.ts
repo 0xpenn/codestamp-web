@@ -8,8 +8,14 @@ import {
   scValToNative,
   xdr,
 } from "@stellar/stellar-sdk";
-import { CONTRACT_ERRORS, STELLAR_CONFIG } from "../config";
-import { hexToUint8Array, normalizeContractId, uint8ArrayToHex } from "./crypto";
+import {
+  bytesToHex,
+  contractErrorCode,
+  errorText,
+  normaliseTarget,
+} from "../codestamp-core.js";
+import { CONTRACT_ERROR_NAMES, STELLAR_CONFIG } from "../config";
+import { hexToUint8Array, normalizeContractId } from "./crypto";
 
 export interface AttestationRecord {
   id: number;
@@ -43,14 +49,6 @@ function createServer(): rpc.Server {
   return new rpc.Server(STELLAR_CONFIG.rpcUrl);
 }
 
-function extractContractErrorCode(text: string): number | null {
-  const match = text.match(/Error\(Contract,\s*#(\d+)\)/i);
-  if (match) return Number(match[1]);
-  const alt = text.match(/contract error\s*#?(\d+)/i);
-  if (alt) return Number(alt[1]);
-  return null;
-}
-
 export function parseContractError(err: unknown): ParsedError {
   const raw =
     err instanceof Error
@@ -59,12 +57,12 @@ export function parseContractError(err: unknown): ParsedError {
         ? err
         : JSON.stringify(err);
 
-  const code = extractContractErrorCode(raw);
-  if (code !== null && CONTRACT_ERRORS[code]) {
+  const code = contractErrorCode(err);
+  if (code !== null && CONTRACT_ERROR_NAMES[code]) {
     return {
       code,
-      name: CONTRACT_ERRORS[code].name,
-      message: CONTRACT_ERRORS[code].message,
+      name: CONTRACT_ERROR_NAMES[code],
+      message: errorText(err),
       raw,
     };
   }
@@ -111,10 +109,10 @@ function toHexHash(value: unknown): string {
     return value.replace(/^0x/i, "").toLowerCase();
   }
   if (value instanceof Uint8Array) {
-    return uint8ArrayToHex(value);
+    return bytesToHex(value);
   }
   if (Array.isArray(value)) {
-    return uint8ArrayToHex(Uint8Array.from(value));
+    return bytesToHex(Uint8Array.from(value));
   }
   return String(value ?? "").toLowerCase();
 }
@@ -155,26 +153,34 @@ export async function fetchTotalCount(registryId: string): Promise<number> {
   return Number(result);
 }
 
+function encodeTargetScVal(registryId: string, targetInput: string): xdr.ScVal {
+  const cleanRegistry = normalizeContractId(registryId);
+  const target = normaliseTarget(targetInput);
+  // Legacy v1 registry expects target: Address; v2 registry expects target: String.
+  if (cleanRegistry === STELLAR_CONFIG.legacyRegistryId) {
+    return nativeToScVal(normalizeContractId(target), { type: "address" });
+  }
+  return nativeToScVal(target, { type: "string" });
+}
+
 export async function fetchTargetCount(
   registryId: string,
-  targetContractId: string
+  targetInput: string
 ): Promise<number> {
-  const target = normalizeContractId(targetContractId);
   const result = await simulateRead(registryId, "target_count", [
-    nativeToScVal(target, { type: "address" }),
+    encodeTargetScVal(registryId, targetInput),
   ]);
   return Number(result);
 }
 
 export async function fetchIdsByTarget(
   registryId: string,
-  targetContractId: string,
+  targetInput: string,
   offset: number,
   limit: number
 ): Promise<number[]> {
-  const target = normalizeContractId(targetContractId);
   const result = await simulateRead(registryId, "ids_by_target", [
-    nativeToScVal(target, { type: "address" }),
+    encodeTargetScVal(registryId, targetInput),
     nativeToScVal(BigInt(offset), { type: "u64" }),
     nativeToScVal(BigInt(limit), { type: "u64" }),
   ]);
@@ -314,7 +320,7 @@ export async function buildAndSubmitAttestation(
       contract.call(
         "attest",
         nativeToScVal(params.auditor.trim().toUpperCase(), { type: "address" }),
-        nativeToScVal(normalizeContractId(params.target), { type: "address" }),
+        encodeTargetScVal(params.registryId, params.target),
         nativeToScVal(hexToUint8Array(params.wasmHash), { type: "bytes" }),
         nativeToScVal(hexToUint8Array(params.reportHash), { type: "bytes" }),
         nativeToScVal(params.critical, { type: "u32" }),
